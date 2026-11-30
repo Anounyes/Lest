@@ -1,4 +1,4 @@
--- LestHub boot v9 (tes: anti-deteksi + pukul jaringan)
+-- LestHub boot v10 (anti-deteksi v2: profil manusia, variasi kecepatan, shuffle)
 local OWNER, REPO, BRANCH = "Anounyes", "lest", "main"
 local MAIN_FILE, BOOT_FILE = "gentah4x.lua.txt", "lest-test.lua.txt"
 local LITE = true
@@ -1397,74 +1397,127 @@ end
 ]==]
 
 local ANTI_NEW = [==[
--- ===== ANTI-DETEKSI: jeda acak, gerakan kamera, dan variasi pola =====
+-- ===== ANTI-DETEKSI v2: jeda acak, kamera, idle, variasi pola =====
 Session.AD = Session.AD or {}
 do
     local AD = Session.AD
     local Random = Random.new()
-    local function rnd(a, b)   return a + Random:NextNumber() * (b - a) end
-    local function rndi(a, b)  return math.random(a, b) end
-    local RunService    = game:GetService("RunService")
-    local TweenService  = game:GetService("TweenService")
-    local Players       = game:GetService("Players")
+    local function rnd(a, b)  return a + Random:NextNumber() * (b - a) end
+    local function rndi(a, b) return math.random(a, b) end
+    local RunService   = game:GetService("RunService")
+    local TweenService = game:GetService("TweenService")
+    local Players      = game:GetService("Players")
 
     -- ----------------------------------------------------------------
-    -- 1) Jeda acak setelah aksi
+    -- 1) Profil manusia: sesi pendek / istirahat / variasi kecepatan
     -- ----------------------------------------------------------------
-    -- dipakai dari hook tryBreak dan sendSetTile
-    function AD.jeda(base, spread)
-        spread = spread or base * 0.35
-        local t = math.max(0, base + rnd(-spread, spread))
-        if t > 0 then task.wait(t) end
+    AD.profile = AD.profile or {
+        sessionStart = os.clock(),
+        breakNext    = os.clock() + rnd(240, 480), -- istirahat pertama 4-8 menit
+        inBreak      = false,
+        breakUntil   = 0,
+        speedMul     = 1.0,
+        speedNext    = os.clock() + rnd(30, 90),   -- ganti kecepatan setiap 30-90 detik
+    }
+
+    function AD.speedMul()
+        local p = AD.profile
+        if os.clock() >= p.speedNext then
+            -- variasi kecepatan ±20% dari normal
+            p.speedMul  = rnd(0.82, 1.22)
+            p.speedNext = os.clock() + rnd(25, 80)
+        end
+        return p.speedMul
+    end
+
+    function AD.inBreak()
+        local p = AD.profile
+        if p.inBreak then
+            if os.clock() >= p.breakUntil then
+                p.inBreak  = false
+                p.breakNext = os.clock() + rnd(200, 480)
+            end
+            return true
+        end
+        if os.clock() >= p.breakNext then
+            p.inBreak    = true
+            p.breakUntil = os.clock() + rnd(8, 25) -- istirahat 8-25 detik
+            return true
+        end
+        return false
     end
 
     -- ----------------------------------------------------------------
-    -- 2) Variasi posisi karakter (goyangan kecil)
+    -- 2) Jeda acak setelah aksi (menggantikan jeda konstan)
+    -- ----------------------------------------------------------------
+    function AD.jeda(base, spread)
+        local mul = AD.speedMul()
+        spread = spread or base * 0.35
+        local t = math.max(0, (base + rnd(-spread, spread)) * mul)
+        if t > 0.001 then task.wait(t) end
+    end
+
+    -- ----------------------------------------------------------------
+    -- 3) Variasi jeda antar pukulan (juga mempertimbangkan profil)
+    -- ----------------------------------------------------------------
+    function AD.gapPukul(baseGap)
+        local mul = AD.speedMul()
+        local var = rnd(-0.06, 0.09) -- asimetris: lebih sering lambat sedikit
+        return math.max(0.05, (baseGap + var) * mul)
+    end
+
+    -- ----------------------------------------------------------------
+    -- 4) Istirahat terpadu (dipanggil di awal tiap siklus farming)
+    -- ----------------------------------------------------------------
+    function AD.cekIstirahat()
+        if AD.inBreak() then
+            local sisa = AD.profile.breakUntil - os.clock()
+            if sisa > 0.1 then task.wait(math.min(sisa, 0.5)) end
+            return true
+        end
+        return false
+    end
+
+    -- ----------------------------------------------------------------
+    -- 5) Goyang tipis karakter
     -- ----------------------------------------------------------------
     function AD.goyang()
         local lp = Players.LocalPlayer
         local char = lp and lp.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if not root then return end
-        local ok, _ = pcall(function()
-            local dx = rnd(-0.18, 0.18)
-            local dz = rnd(-0.18, 0.18)
-            root.CFrame = root.CFrame + Vector3.new(dx, 0, dz)
+        local ok = pcall(function()
+            root.CFrame = root.CFrame + Vector3.new(rnd(-0.14, 0.14), 0, rnd(-0.14, 0.14))
         end)
-        if not ok then
-            -- kalau CFrame diblokir executor, kirim paket gerak kecil lewat jaringan
-            if NetOk and type(Net) == "table" and type(Net.move) == "table" and type(Net.move.send) == "function" then
-                local pos = root.Position
-                pcall(Net.move.send, { flags = 3, x = pos.X + rnd(-0.1, 0.1), y = pos.Y, vx = rnd(-0.3, 0.3), vy = 0 })
-            end
+        if not ok and NetOk and type(Net) == "table" and type(Net.move) == "table" and type(Net.move.send) == "function" then
+            local pos = root.Position
+            pcall(Net.move.send, { flags = 3, x = pos.X + rnd(-0.08, 0.08), y = pos.Y, vx = rnd(-0.2, 0.2), vy = 0 })
         end
     end
 
     -- ----------------------------------------------------------------
-    -- 3) Gerakan kamera acak
+    -- 6) Gerakan kamera halus
     -- ----------------------------------------------------------------
-    local cam
+    local cam, camTween = nil, nil
     local function getCamera()
         if cam and cam.Parent then return cam end
         local ok, c = pcall(function() return workspace.CurrentCamera end)
-        if ok and c then cam = c end
-        return cam
+        if ok and c then cam = c return cam end
     end
 
-    local camTween = nil
     function AD.gerakKamera()
         local c = getCamera()
         if not c then return end
         if camTween then pcall(function() camTween:Cancel() end) end
-        local ok, _ = pcall(function()
-            local dpitch = rnd(-0.04, 0.04)
-            local dyaw   = rnd(-0.06, 0.06)
+        pcall(function()
+            local dpitch = rnd(-0.035, 0.035)
+            local dyaw   = rnd(-0.05, 0.05)
             local target = CFrame.new(c.CFrame.Position) * CFrame.Angles(dpitch, dyaw, 0)
-            camTween = TweenService:Create(c, TweenInfo.new(rnd(0.4, 1.1), Enum.EasingStyle.Sine), { CFrame = target })
+            camTween = TweenService:Create(c, TweenInfo.new(rnd(0.5, 1.4), Enum.EasingStyle.Sine), { CFrame = target })
             camTween:Play()
-            task.delay(rnd(1.5, 3.5), function()
+            task.delay(rnd(1.8, 4.0), function()
                 if camTween then
-                    local reverse = TweenService:Create(c, TweenInfo.new(rnd(0.4, 1.1), Enum.EasingStyle.Sine), { CFrame = c.CFrame })
+                    local reverse = TweenService:Create(c, TweenInfo.new(rnd(0.5, 1.2), Enum.EasingStyle.Sine), { CFrame = c.CFrame })
                     reverse:Play()
                     camTween = reverse
                 end
@@ -1473,11 +1526,11 @@ do
     end
 
     -- ----------------------------------------------------------------
-    -- 4) Animasi idle acak (pukul udara, atau langkah pendek)
+    -- 7) Animasi idle acak (langkah, lompat, pukul udara)
     -- ----------------------------------------------------------------
     local lastAnim = 0
     function AD.animIdle()
-        if os.clock() - lastAnim < rnd(4, 10) then return end
+        if os.clock() - lastAnim < rnd(6, 18) then return end
         lastAnim = os.clock()
         local lp = Players.LocalPlayer
         local char = lp and lp.Character
@@ -1485,21 +1538,28 @@ do
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if not hum or not root then return end
         pcall(function()
-            local roll = rndi(1, 3)
+            local roll = rndi(1, 4)
             if roll == 1 then
                 -- langkah satu tile ke kanan lalu balik
                 hum:Move(Vector3.new(1, 0, 0), false)
-                task.wait(rnd(0.3, 0.6))
+                task.wait(rnd(0.25, 0.55))
                 hum:Move(Vector3.new(-1, 0, 0), false)
                 task.wait(rnd(0.2, 0.4))
                 hum:Move(Vector3.new(0, 0, 0), false)
             elseif roll == 2 then
                 -- lompat kecil
                 hum.Jump = true
-                task.wait(rnd(0.1, 0.3))
+                task.wait(rnd(0.1, 0.25))
                 hum.Jump = false
+            elseif roll == 3 then
+                -- lihat kiri/kanan (rotasi kecil)
+                local orig = root.CFrame
+                local dir  = rndi(0, 1) == 0 and 1 or -1
+                root.CFrame = orig * CFrame.Angles(0, math.rad(dir * rnd(8, 25)), 0)
+                task.wait(rnd(0.3, 0.8))
+                root.CFrame = orig
             else
-                -- animasi pukul di tempat lewat Anim jika tersedia
+                -- animasi pukul di tempat
                 if type(Anim) == "table" and type(Anim.swing) == "function" then
                     local pos = root.Position
                     pcall(Anim.swing, math.floor(pos.X), math.floor(pos.Y - 1), "punch")
@@ -1509,20 +1569,35 @@ do
     end
 
     -- ----------------------------------------------------------------
-    -- 5) Loop pengawas: jalankan variasi saat script sedang farming
+    -- 8) Variasi urutan target dalam sekali scan
+    -- ----------------------------------------------------------------
+    function AD.shuffleTiles(tiles)
+        if type(tiles) ~= "table" or #tiles < 2 then return tiles end
+        -- acak ringan: tukar 2-4 pasang secara acak
+        local n = math.min(rndi(2, 4), math.floor(#tiles / 2))
+        for _ = 1, n do
+            local i = rndi(1, #tiles)
+            local j = rndi(1, #tiles)
+            tiles[i], tiles[j] = tiles[j], tiles[i]
+        end
+        return tiles
+    end
+
+    -- ----------------------------------------------------------------
+    -- 9) Loop pengawas: kamera dan idle selama farming aktif
     -- ----------------------------------------------------------------
     if G.__LestAntiLoop then pcall(function() G.__LestAntiLoop:Disconnect() end) end
-    local conn = RunService.Heartbeat:Connect(function()
-        if not alive() or not (State.Guard and Guard.Token ~= nil) then return end
-        -- kamera: gerak tipis setiap 5-15 detik
-        if not AD._lastCam or os.clock() - AD._lastCam > rnd(5, 15) then
-            AD._lastCam = os.clock()
+    local camNext = 0
+    G.__LestAntiLoop = RunService.Heartbeat:Connect(function()
+        if not alive() then return end
+        local farming = type(Guard) == "table" and Guard.Token ~= nil
+        if not farming then return end
+        if os.clock() >= camNext then
+            camNext = os.clock() + rnd(5, 16)
             task.spawn(AD.gerakKamera)
         end
-        -- animasi idle: ditangani dalam fungsi
         task.spawn(AD.animIdle)
     end)
-    G.__LestAntiLoop = conn
 end
 
 ]==]
@@ -1647,6 +1722,43 @@ local function buildSource(src)
     swap("jeda-broke-state", '        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n        return "broke"\n', '        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n        if Session.AD then task.spawn(function() Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800) end) end\n        return "broke"\n')
     swap("goyang-pukul", '    if State.Visual then Anim.swing(x, y, "punch") end\n    local need = hitsNeeded(id)\n', '    if State.Visual then Anim.swing(x, y, "punch") end\n    if Session.AD and State.BreakMs > 0 and math.random(1, 4) == 1 then task.spawn(Session.AD.goyang) end\n    local need = hitsNeeded(id)\n')
     swap("jeda-move", "        pcall(Net.act.send, { kind = 4, x = s.x + dir[1], y = s.y - 0.475 + dir[2] })\n", "        pcall(Net.act.send, { kind = 4, x = s.x + dir[1], y = s.y - 0.475 + dir[2] })\n        if Session.AD and math.random(1, 5) == 1 then task.spawn(Session.AD.gerakKamera) end\n")
+
+        -- Anti-deteksi v2: variasi jeda pukulan, shuffle target, cek istirahat
+    -- variasi jeda antar pukulan (menggantikan gap konstan)
+    swap("gap-pukul",
+        "                    local gap = State.BreakMs / 1000
+                    if rayDir then gap = math.max(gap, 0.35) end -- jeda Rayman asli
+                    local rest = gap - (os.clock() - t0)
+                    if rest > 0.005 then task.wait(rest) end
+",
+        "                    local gap = Session.AD and Session.AD.gapPukul(State.BreakMs / 1000) or (State.BreakMs / 1000)
+                    if rayDir then gap = math.max(gap, 0.35) end -- jeda Rayman asli
+                    local rest = gap - (os.clock() - t0)
+                    if rest > 0.005 then task.wait(rest) end
+")
+    -- variasi jeda AfterBreak
+    swap("gap-after",
+        "                if broke and State.AfterBreakMs > 0 then task.wait(State.AfterBreakMs / 1000) end
+",
+        "                if broke and State.AfterBreakMs > 0 then
+                    if Session.AD then Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800)
+                    else task.wait(State.AfterBreakMs / 1000) end
+                end
+")
+    -- cek istirahat dan shuffle target di awal tiap siklus
+    swap("cek-istirahat",
+        "        State.Cycles += 1
+",
+        "        if Session.AD then Session.AD.cekIstirahat() end
+        State.Cycles += 1
+")
+    -- shuffle urutan target tile sebelum dipukul
+    swap("shuffle-tiles",
+        "            for _, tile in ipairs(targets) do
+",
+        "            if Session.AD then Session.AD.shuffleTiles(targets) end
+            for _, tile in ipairs(targets) do
+")
 
         -- Jangan muat script milik orang lain setelah teleport / rejoin: pakai boot sendiri
     local upstream = "https://raw.githubusercontent.com/ZennJxD/GentaH4x/refs/heads/main/GentaH4x"
