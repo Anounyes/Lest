@@ -1,6 +1,6 @@
--- LestHub boot v10 (anti-deteksi v2: profil manusia, variasi kecepatan, shuffle)
+-- LestHub boot v11 (modul diunduh terpisah)
 local OWNER, REPO, BRANCH = "Anounyes", "lest", "main"
-local MAIN_FILE, BOOT_FILE = "gentah4x.lua.txt", "lest-test.lua.txt"
+local MAIN_FILE, BOOT_FILE, MOD_FILE = "gentah4x.lua.txt", "lest-test.lua.txt", "lest-modules.lua.txt"
 local LITE = true
 local LOGO_TEXT, LOGO_COLOR = "L", "FF5FA8"
 local THEME = "sein" -- "sein" (cincin hijau) atau "pink" (cincin pink-ungu)
@@ -394,506 +394,7 @@ local CACHE = [==[do
 end
 ]==]
 
--- Modul Pencatat, sistem pukul jaringan, dan alat diagnosa (disisipkan ke script utama)
-local REC_LOGIC = [==[
-    -- ===== PENCATAT: pencatat world digabung dengan World Finder =====
-    WorldFinder.Rec = (function()
-        local Rec = {}
-        local HttpService = game:GetService("HttpService")
-        local FOLDER, FILE = "LestOpus", "LestOpus/recorder.json"
-        local LET, DIG = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"
-        local ALL, VOW = LET .. DIG, "AEIOU"
-        local CONSSTR = ""
-        for index = 1, #LET do
-            local ch = LET:sub(index, index)
-            if not VOW:find(ch, 1, true) then CONSSTR = CONSSTR .. ch end
-        end
-        local RARE_L, RARE_D = "QXZVY", "02689"
-        local ORDER = { "letters", "digits", "mixed", "vokal", "read" }
-        local LABEL = { letters = "Huruf", digits = "Angka", mixed = "Huruf dan Angka", vokal = "Huruf Vokal", read = "Angka Read" }
-        local TOTAL = {
-            [3] = { letters = 15371, digits = 1000, mixed = 23670, vokal = 2205, read = 4410 },
-            [4] = { letters = 445951, digits = 10000, mixed = 1168540, vokal = 11025, read = 44100 },
-        }
-        local PLACEHOLDER = "^PENCATAT%d+$"
-        local WANT = 300
-
-        local st = { len = 3, cat = "letters", res = {}, grp = {}, adapt = {}, dirty = {}, skipped = {} }
-        local pools, candCache, psy = {}, {}, {}
-
-        local function resOf(len, cat)
-            st.res[len] = st.res[len] or {}
-            st.res[len][cat] = st.res[len][cat] or {}
-            return st.res[len][cat]
-        end
-
-        -- ===== simpan / muat =====
-        local function save()
-            if type(writefile) ~= "function" then return end
-            pcall(function()
-                if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(FOLDER) then makefolder(FOLDER) end
-                local out = { v = 1, len = st.len, cat = st.cat, res = {} }
-                for len, cats in pairs(st.res) do out.res[tostring(len)] = cats end
-                writefile(FILE, HttpService:JSONEncode(out))
-            end)
-        end
-        local function load()
-            if type(isfile) ~= "function" or type(readfile) ~= "function" then return end
-            pcall(function()
-                if not isfile(FILE) then return end
-                local data = HttpService:JSONDecode(readfile(FILE))
-                if type(data) ~= "table" then return end
-                if data.len == 3 or data.len == 4 then st.len = data.len end
-                if type(data.cat) == "string" and LABEL[data.cat] then st.cat = data.cat end
-                for lenKey, cats in pairs(type(data.res) == "table" and data.res or {}) do
-                    local len = tonumber(lenKey)
-                    if (len == 3 or len == 4) and type(cats) == "table" then
-                        for cat, map in pairs(cats) do
-                            if LABEL[cat] and type(map) == "table" then
-                                local dst = resOf(len, cat)
-                                for name, value in pairs(map) do
-                                    if value == "k" or value == "t" then dst[name] = value end
-                                end
-                            end
-                        end
-                    end
-                end
-            end)
-        end
-        load()
-
-        -- ===== kategori dan kelompok =====
-        local function isCons(ch) return CONSSTR:find(ch, 1, true) ~= nil end
-        local function isVow(ch) return VOW:find(ch, 1, true) ~= nil end
-        local function isDig(ch) return DIG:find(ch, 1, true) ~= nil end
-
-        local function catOf(w)
-            local n = #w
-            if (n ~= 3 and n ~= 4) or not w:match("^[A-Z0-9]+$") then return nil end
-            local c1, c2, c3, c4 = w:sub(1, 1), w:sub(2, 2), w:sub(3, 3), w:sub(4, 4)
-            if w:match("^%d+$") then return "digits" end
-            if w:match("^%u+$") then
-                if n == 3 then
-                    if isCons(c1) and isVow(c2) and isCons(c3) then return "vokal" end
-                elseif isCons(c1) and isVow(c2) and isCons(c3) and isVow(c4) then
-                    return "vokal"
-                end
-                return "letters"
-            end
-            if n == 3 then
-                if isCons(c1) and isDig(c2) and isCons(c3) then return "read" end
-            elseif isCons(c1) and isDig(c2) and isCons(c3) and isDig(c4) then
-                return "read"
-            end
-            return "mixed"
-        end
-
-        local function groupOf(w)
-            for index = 1, #w do
-                local ch = w:sub(index, index)
-                if RARE_L:find(ch, 1, true) or RARE_D:find(ch, 1, true) then return "B" end
-            end
-            return "A"
-        end
-
-        -- ===== skor adaptif (pola huruf/angka yang sering kosong) =====
-        local LW = { J = 3, Q = 3, X = 3, Z = 3, K = 2, V = 2, W = 2 }
-        local DW = { ["6"] = 2, ["8"] = 2, ["9"] = 2, ["0"] = 1, ["2"] = 1, ["3"] = -1, ["5"] = -1, ["7"] = -2 }
-        local CAP = {}
-        for word in ("GOD BOT MOD ADM VIP LOL OMG WTF XXX ZZZ GGG WWW KID BOY PRO OWN"):gmatch("%S+") do CAP[word] = true end
-
-        local function psych(w)
-            local cached = psy[w]
-            if cached ~= nil then return cached end
-            local score, seen, unique, codes = 0, {}, 0, {}
-            for index = 1, #w do
-                local ch = w:sub(index, index)
-                score += (LW[ch] or DW[ch] or 0)
-                codes[index] = ch:byte()
-                if not seen[ch] then seen[ch] = true unique += 1 end
-            end
-            if unique < #w then score -= 2 end
-            if #codes >= 3 then
-                local diff = codes[2] - codes[1]
-                local sequence = math.abs(diff) == 1
-                if sequence then
-                    for index = 3, #codes do
-                        if codes[index] - codes[index - 1] ~= diff then sequence = false break end
-                    end
-                end
-                if sequence then score -= 2 end
-            end
-            if #w == 3 and CAP[w] then score -= 3 end
-            psy[w] = score
-            return score
-        end
-
-        local function refreshAdapt(len, cat)
-            local stats, kosong, total = {}, 0, 0
-            for w, value in pairs(resOf(len, cat)) do
-                if value == "k" or value == "t" then
-                    total += 1
-                    if value == "k" then kosong += 1 end
-                    for index = 1, #w do
-                        local key = index .. w:sub(index, index)
-                        local entry = stats[key]
-                        if not entry then entry = { k = 0, n = 0 } stats[key] = entry end
-                        entry.n += 1
-                        if value == "k" then entry.k += 1 end
-                    end
-                end
-            end
-            st.adapt[len .. ":" .. cat] = { stats = stats, p0 = total > 0 and kosong / total or 0.2 }
-        end
-
-        local function adaptKey(len, cat, w)
-            local a = st.adapt[len .. ":" .. cat] or { stats = {}, p0 = 0.2 }
-            local sum = 0
-            for index = 1, #w do
-                local entry = a.stats[index .. w:sub(index, index)]
-                local k, n = entry and entry.k or 0, entry and entry.n or 0
-                sum += (k + 10 * a.p0) / (n + 10)
-            end
-            return sum / #w + 0.0001 * psych(w)
-        end
-
-        -- ===== pembuat kandidat =====
-        local function isLarge(len, cat) return len == 4 and (cat == "letters" or cat == "mixed") end
-
-        local function pickChar(set)
-            local index = math.random(1, #set)
-            return set:sub(index, index)
-        end
-
-        local function randomCand(len, cat)
-            local out = {}
-            for index = 1, len do
-                if cat == "vokal" then out[index] = pickChar(index % 2 == 1 and CONSSTR or VOW)
-                elseif cat == "read" then out[index] = pickChar(index % 2 == 1 and CONSSTR or DIG)
-                elseif cat == "digits" then out[index] = pickChar(DIG)
-                elseif cat == "letters" then out[index] = pickChar(LET)
-                else out[index] = pickChar(ALL) end
-            end
-            return table.concat(out)
-        end
-
-        local function cands(len, cat)
-            local key = len .. ":" .. cat
-            if candCache[key] then return candCache[key] end
-            local out, count = {}, 0
-            local function add(w)
-                if catOf(w) == cat then out[#out + 1] = w end
-                count += 1
-                if count % 6000 == 0 then task.wait() end
-            end
-            if len == 3 then
-                for i = 1, #ALL do
-                    local a = ALL:sub(i, i)
-                    for j = 1, #ALL do
-                        local b = ALL:sub(j, j)
-                        for k = 1, #ALL do add(a .. b .. ALL:sub(k, k)) end
-                    end
-                end
-            else
-                local sets = {
-                    digits = { DIG, DIG, DIG, DIG },
-                    vokal = { CONSSTR, VOW, CONSSTR, VOW },
-                    read = { CONSSTR, DIG, CONSSTR, DIG },
-                }
-                local set = sets[cat]
-                if set then
-                    for i = 1, #set[1] do
-                        for j = 1, #set[2] do
-                            for k = 1, #set[3] do
-                                for l = 1, #set[4] do
-                                    add(set[1]:sub(i, i) .. set[2]:sub(j, j) .. set[3]:sub(k, k) .. set[4]:sub(l, l))
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            candCache[key] = out
-            return out
-        end
-
-        local function ensurePools(len, cat)
-            local key = len .. ":" .. cat
-            if pools[key] then return end
-            local done = resOf(len, cat)
-            local listA, listB = {}, {}
-            for _, w in ipairs(cands(len, cat)) do
-                if not done[w] then
-                    if groupOf(w) == "A" then listA[#listA + 1] = w else listB[#listB + 1] = w end
-                end
-            end
-            for _, list in ipairs({ listA, listB }) do
-                for index = #list, 2, -1 do
-                    local other = math.random(1, index)
-                    list[index], list[other] = list[other], list[index]
-                end
-            end
-            pools[key] = { A = listA, B = listB }
-        end
-
-        -- pilih nama terbaik dari sampel acak (murah, tidak perlu mengurutkan ribuan nama)
-        local function sample(len, cat, group)
-            local key = len .. ":" .. cat
-            local done = resOf(len, cat)
-            local best, bestKey
-            if isLarge(len, cat) then
-                local got, tries = 0, 0
-                while got < WANT and tries < 30000 do
-                    tries += 1
-                    local w = randomCand(len, cat)
-                    if catOf(w) == cat and groupOf(w) == group and not done[w] and not st.skipped[w] then
-                        got += 1
-                        local score = adaptKey(len, cat, w)
-                        if not bestKey or score > bestKey then best, bestKey = w, score end
-                    end
-                end
-                return best
-            end
-            local pool = pools[key] and pools[key][group]
-            if not pool then return nil end
-            if #pool <= WANT then
-                local index = 1
-                while index <= #pool do
-                    local w = pool[index]
-                    if done[w] or st.skipped[w] then
-                        pool[index] = pool[#pool]
-                        pool[#pool] = nil
-                    else
-                        local score = adaptKey(len, cat, w)
-                        if not bestKey or score > bestKey then best, bestKey = w, score end
-                        index += 1
-                    end
-                end
-            else
-                local checked, guard = 0, 0
-                while #pool > 0 and checked < WANT and guard < WANT * 4 do
-                    guard += 1
-                    local index = math.random(1, #pool)
-                    local w = pool[index]
-                    if done[w] or st.skipped[w] then
-                        pool[index] = pool[#pool]
-                        pool[#pool] = nil
-                    else
-                        checked += 1
-                        local score = adaptKey(len, cat, w)
-                        if not bestKey or score > bestKey then best, bestKey = w, score end
-                    end
-                end
-            end
-            return best
-        end
-
-        local function gstate(len, cat)
-            local key = len .. ":" .. cat
-            local s = st.grp[key]
-            if not s then
-                s = { g = "A", left = 0, outs = {}, kcount = 0, need = math.random(2, 3) }
-                st.grp[key] = s
-            end
-            return s
-        end
-        local function otherGroup(g) return g == "A" and "B" or "A" end
-        local function enterGroup(s, g)
-            s.g, s.kcount, s.need = g, 0, math.random(2, 3)
-        end
-
-        -- ===== API untuk World Finder =====
-        function Rec.queue(limit)
-            local out = {}
-            for index = 1, limit do out[index] = "PENCATAT" .. index end
-            return out
-        end
-
-        function Rec.next()
-            local len, cat = st.len, st.cat
-            local key = len .. ":" .. cat
-            if st.dirty[key] or not st.adapt[key] then
-                refreshAdapt(len, cat)
-                st.dirty[key] = false
-            end
-            if not isLarge(len, cat) then ensurePools(len, cat) end
-            local s = gstate(len, cat)
-            if s.left <= 0 then
-                if #s.outs > 0 then
-                    local allTaken = true
-                    for _, outcome in ipairs(s.outs) do
-                        if outcome ~= "t" then allTaken = false break end
-                    end
-                    if allTaken then enterGroup(s, otherGroup(s.g)) end
-                end
-                s.outs = {}
-                s.left = math.random(2, 5)
-            end
-            local w = sample(len, cat, s.g)
-            if not w then
-                w = sample(len, cat, otherGroup(s.g))
-                if w then enterGroup(s, otherGroup(s.g)) end
-            end
-            if w then s.left -= 1 end
-            return w
-        end
-
-        function Rec.pick(index, queue)
-            local current = queue[index]
-            local ours = false
-            for _, entry in ipairs(queue) do
-                if type(entry) == "string" and entry:match(PLACEHOLDER) then ours = true break end
-            end
-            if not ours then return current end
-            if type(current) == "string" and not current:match(PLACEHOLDER) then
-                local cat = catOf(current)
-                if cat == st.cat and #current == st.len and not resOf(#current, cat)[current] then return current end
-            end
-            return Rec.next()
-        end
-
-        function Rec.record(name, kind)
-            local cat = catOf(name)
-            if not cat then return end
-            local len = #name
-            local mark = (kind == "unlocked" and "k") or (kind == "locked" and "t") or nil
-            if not mark then
-                st.skipped[name] = true
-                return
-            end
-            resOf(len, cat)[name] = mark
-            st.dirty[len .. ":" .. cat] = true
-            if mark == "k" and type(appendfile) == "function" then
-                pcall(function()
-                    if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(FOLDER) then makefolder(FOLDER) end
-                    appendfile(FOLDER .. "/world-kosong.txt", name .. "\n")
-                end)
-            end
-            if len == st.len and cat == st.cat then
-                local s = gstate(len, cat)
-                s.outs[#s.outs + 1] = mark
-                if mark == "k" and s.g == "B" then
-                    s.kcount += 1
-                    if s.kcount >= s.need then
-                        enterGroup(s, "A")
-                        s.left, s.outs = 0, {}
-                    end
-                end
-            end
-            save()
-        end
-
-        -- ===== API untuk menu =====
-        function Rec.getLen() return st.len end
-        function Rec.setLen(len)
-            if len == 3 or len == 4 then st.len = len save() end
-        end
-        function Rec.catLabels()
-            local out = {}
-            for _, cat in ipairs(ORDER) do out[#out + 1] = LABEL[cat] end
-            return out
-        end
-        function Rec.catLabel() return LABEL[st.cat] end
-        function Rec.setCatByLabel(label)
-            for _, cat in ipairs(ORDER) do
-                if LABEL[cat] == label then st.cat = cat save() return end
-            end
-        end
-
-        local function fmt(number)
-            local text = tostring(math.floor(number))
-            text = (text:reverse():gsub("(%d%d%d)", "%1.")):reverse()
-            if text:sub(1, 1) == "." then text = text:sub(2) end
-            return text
-        end
-
-        local function emptyNames()
-            local list = {}
-            for w, value in pairs(resOf(st.len, st.cat)) do
-                if value == "k" then list[#list + 1] = w end
-            end
-            table.sort(list)
-            return list
-        end
-
-        function Rec.emptyList() return table.concat(emptyNames(), ", ") end
-
-        function Rec.statsText()
-            local len, cat = st.len, st.cat
-            local kosong, diambil = 0, 0
-            for _, value in pairs(resOf(len, cat)) do
-                if value == "k" then kosong += 1 elseif value == "t" then diambil += 1 end
-            end
-            local total = TOTAL[len][cat]
-            local s = gstate(len, cat)
-            local names = emptyNames()
-            local shown = {}
-            for index = 1, math.min(12, #names) do shown[index] = names[index] end
-            local lines = {
-                ("Aktif    : %d karakter | %s"):format(len, LABEL[cat]),
-                ("Sudah dicek: %s | Kosong %s | Diambil %s"):format(fmt(kosong + diambil), fmt(kosong), fmt(diambil)),
-                ("Sisa     : %s dari %s"):format(fmt(math.max(0, total - kosong - diambil)), fmt(total)),
-                ("Kelompok : %s"):format(s.g),
-                "Kosong   : " .. (#shown > 0 and table.concat(shown, ", ") .. (#names > 12 and (" +" .. (#names - 12) .. " lagi") or "") or "-"),
-            }
-            return table.concat(lines, "\n")
-        end
-
-        function Rec.resetCat()
-            st.res[st.len] = st.res[st.len] or {}
-            st.res[st.len][st.cat] = {}
-            local key = st.len .. ":" .. st.cat
-            pools[key], st.grp[key], st.adapt[key], st.dirty[key] = nil, nil, nil, nil
-            st.skipped = {}
-            save()
-        end
-
-        -- impor data lama dari artifact Pencatat World (file recorder-import.json di repo)
-        local IMPORT_URL = "https://raw.githubusercontent.com/Anounyes/lest/refs/heads/main/recorder-import.json"
-        local function importRemote()
-            if IMPORT_URL == "" then return end
-            local okGet, text = pcall(function() return game:HttpGet(IMPORT_URL .. "?t=" .. tostring(os.time())) end)
-            if not okGet or type(text) ~= "string" or text:sub(1, 1) ~= "{" then return end
-            local okJson, data = pcall(function() return HttpService:JSONDecode(text) end)
-            if not okJson or type(data) ~= "table" or type(data.res) ~= "table" then return end
-            local id = tostring(data.id or "")
-            local marker = FOLDER .. "/import.id"
-            local seenId
-            pcall(function()
-                if type(isfile) == "function" and isfile(marker) then seenId = readfile(marker) end
-            end)
-            if id == "" or seenId == id then return end
-            local added = 0
-            for lenKey, cats in pairs(data.res) do
-                local len = tonumber(lenKey)
-                if (len == 3 or len == 4) and type(cats) == "table" then
-                    for cat, map in pairs(cats) do
-                        if LABEL[cat] and type(map) == "table" then
-                            local dst = resOf(len, cat)
-                            for name, value in pairs(map) do
-                                if (value == "k" or value == "t") and dst[name] == nil then
-                                    dst[name] = value
-                                    added += 1
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            pools, st.adapt = {}, {}
-            pcall(function()
-                if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder(FOLDER) then makefolder(FOLDER) end
-                writefile(marker, id)
-            end)
-            save()
-            if added > 0 then notify("Pencatat", ("Data lama diimpor: %d nama"):format(added), 4) end
-        end
-        task.spawn(function() pcall(importRemote) end)
-
-        return Rec
-    end)()
-]==]
-
+-- Modul kecil (sisipkan ke script utama)
 local REC_UI = [==[
     do
         local Rec = WorldFinder.Rec
@@ -968,288 +469,6 @@ local REC_UI = [==[
             end)
         end
     end
-]==]
-
-local NETINSTALL = [==[
-    pcall(function()
-        if not (NetOk and type(Net) == "table") then return end
-        local record = { order = {}, info = {} }
-        Session.NetLog = record
-        local function brief(value)
-            local kind = type(value)
-            if kind == "table" then
-                local parts = {}
-                for key, inner in pairs(value) do
-                    local innerKind = type(inner)
-                    if (innerKind == "number" or innerKind == "string" or innerKind == "boolean") and #parts < 8 then
-                        parts[#parts + 1] = tostring(key) .. "=" .. tostring(inner):sub(1, 14)
-                    end
-                end
-                table.sort(parts)
-                return "{" .. table.concat(parts, ",") .. "}"
-            elseif kind == "number" or kind == "string" or kind == "boolean" then
-                return tostring(value):sub(1, 18)
-            end
-            return kind
-        end
-        local function log(tag, ...)
-            if Session.PunchMine then return end
-            local entry = record.info[tag]
-            if not entry then
-                entry = { count = 0 }
-                record.info[tag] = entry
-                record.order[#record.order + 1] = tag
-            end
-            entry.count += 1
-            entry.at = os.clock()
-            local shown = {}
-            for index = 1, math.min(select("#", ...), 4) do
-                shown[index] = brief((select(index, ...)))
-            end
-            entry.args = table.concat(shown, " ")
-            if tag == "punch" then
-                local first = ...
-                local info = { at = os.clock(), n = select("#", ...), kind = type(first) }
-                if type(first) == "table" then
-                    local copy = {}
-                    for key, inner in pairs(first) do
-                        local innerKind = type(inner)
-                        if innerKind == "number" or innerKind == "string" or innerKind == "boolean" then copy[key] = inner end
-                    end
-                    info.packet = copy
-                end
-                Session.PunchSeen = info
-            end
-        end
-        -- pasang penyadap pada satu fungsi: kembalikan fungsi aslinya (tanpa penyadap)
-        local function hookFn(holder, key, tagFor)
-            local original = rawget(holder, key)
-            if type(original) ~= "function" then return nil, nil end
-            local function wrapperFor(callOriginal)
-                return function(...)
-                    local okTag, tag = pcall(tagFor, ...)
-                    if okTag then pcall(log, tag, ...) end
-                    return callOriginal(...)
-                end
-            end
-            if type(hookfunction) == "function" then
-                local old
-                local ok = pcall(function()
-                    old = hookfunction(original, wrapperFor(function(...) return old(...) end))
-                end)
-                if ok and type(old) == "function" then return old, "hookfunction" end
-            end
-            local ok2 = pcall(function() holder[key] = wrapperFor(original) end)
-            if ok2 then return original, "field" end
-            return nil, nil
-        end
-        Session.hookFn = hookFn
-        Session.hooked = Session.hooked or {}
-        local function once(holder, key, tagFor)
-            local id = tostring(holder) .. "." .. tostring(key)
-            if Session.hooked[id] then return nil, nil end
-            local old, how = hookFn(holder, key, tagFor)
-            if old then Session.hooked[id] = how end
-            return old, how
-        end
-        local count = 0
-        for key, channel in pairs(Net) do
-            if type(key) == "string" and type(channel) == "table" and type(rawget(channel, "send")) == "function" then
-                local tag = key
-                local old, how = once(channel, "send", function() return tag end)
-                if old then count += 1 end
-                if key == "punch" and old then
-                    Session.PunchOld, Session.PunchHook = old, how
-                end
-            end
-        end
-        if type(rawget(Net, "call")) == "function" then
-            once(Net, "call", function(first) return "call:" .. tostring(first) end)
-        end
-        Session.HookCount = count
-        if not Session.PunchOld and type(Net.punch) == "table" and type(rawget(Net.punch, "send")) == "function" then
-            Session.PunchOld = rawget(Net.punch, "send")
-        end
-        -- Pukul lewat jaringan game (bentuk paket sama dengan pukulan manual yang terekam:
-        -- saluran act, kind=2, posisi di tengah tile). Dipakai kalau fungsi pukul game tidak ketemu.
-        Session.NetPunch = function(x, y)
-            local channel = Net.act
-            local send = type(channel) == "table" and channel.send
-            if type(send) ~= "function" then error("Net.act.send tidak tersedia", 0) end
-            Session.PunchMine = true
-            local ok, err = pcall(send, { kind = 2, x = x + 0.5, y = y + 0.5 })
-            Session.PunchMine = false
-            if not ok then error(err, 0) end
-        end
-    end)
-]==]
-
-local DIAG_CODE = [==[
-Session.diagnose = function()
-    local lines = {}
-    local function add(text) lines[#lines + 1] = text end
-    local function names(tbl, limit)
-        if type(tbl) ~= "table" then return "-" end
-        local list = {}
-        for key, value in pairs(tbl) do
-            if type(key) == "string" then list[#list + 1] = key .. "/" .. type(value):sub(1, 1) end
-        end
-        table.sort(list)
-        if #list == 0 then return "-" end
-        local text = table.concat(list, " ", 1, math.min(#list, limit or 40))
-        if #list > (limit or 40) then text = text .. " +" .. (#list - (limit or 40)) end
-        return text
-    end
-    add(("build=%s place=%s ver=%s"):format(tostring(Session.Build), tostring(game.PlaceId), tostring(game.PlaceVersion)))
-    add(("net=%s netpunch=%s hook=%s saluran=%s dilihat=%s"):format(tostring(NetOk and type(Net) == "table"),
-        tostring(Session.NetPunch ~= nil), tostring(Session.PunchHook), tostring(Session.HookCount), tostring(Session.PunchSeen ~= nil)))
-    add(("ref world=%s inv=%s settile=%s pukul=%s pohon=%s anim=%s menu=%s"):format(tostring(Refs.World ~= nil), tostring(Refs.Inv ~= nil),
-        tostring(Refs.SetTile ~= nil), tostring(Refs.Punch ~= nil), tostring(Refs.Trees ~= nil), tostring(Anim.fn ~= nil), tostring(Refs.Menu ~= nil)))
-
-    -- rekaman aksi pemain: paket jaringan yang terkirim sejak script jalan
-    local record = Session.NetLog
-    if record and #record.order > 0 then
-        add("=== paket terkirim (nama x jumlah argumen) ===")
-        for _, tag in ipairs(record.order) do
-            local entry = record.info[tag]
-            add(("%s x%d %s"):format(tag, entry.count, entry.args or ""))
-        end
-    else
-        add("=== belum ada paket terekam (lakukan aksi di game lalu ulangi) ===")
-    end
-
-    if NetOk and type(Net) == "table" then
-        add("Net> " .. names(Net, 80))
-        add("Net.punch> " .. names(Net.punch, 12))
-        add("CALLS> " .. names(Net.CALLS, 80))
-        add("EVENTS> " .. names(Net.EVENTS, 80))
-    end
-    add("menu> " .. names(Refs.Menu, 60))
-    add("world fn> " .. (function()
-        local world = Refs.World
-        if type(world) ~= "table" then return "-" end
-        local list = {}
-        for key, value in pairs(world) do
-            if type(key) == "string" and type(value) == "function" then list[#list + 1] = key end
-        end
-        table.sort(list)
-        return table.concat(list, " ", 1, math.min(#list, 160))
-    end)())
-
-    -- bentuk data pohon: upvalue fungsi World.treeLook / treeFruit / treeNear / tileChanged
-    local worldForTree = Refs.World
-    if type(worldForTree) == "table" and type(getUpvalues) == "function" then
-        for _, fname in ipairs({ "treeLook", "treeFruit", "treeNear", "tileChanged" }) do
-            local fn = rawget(worldForTree, fname)
-            if type(fn) == "function" then
-                local parts = {}
-                for _, up in pairs(getUpvalues(fn)) do
-                    if type(up) == "table" and up ~= worldForTree then
-                        local count, sampleKey, sampleValue = 0, nil, nil
-                        for key, value in pairs(up) do
-                            count += 1
-                            if sampleKey == nil then sampleKey, sampleValue = key, value end
-                            if count > 40 then break end
-                        end
-                        local desc = "t" .. (count > 40 and ">40" or tostring(count))
-                        if sampleKey ~= nil then
-                            desc = desc .. " " .. type(sampleKey):sub(1, 3) .. "->"
-                            if type(sampleValue) == "table" then
-                                local fields = {}
-                                for key, value in pairs(sampleValue) do
-                                    if #fields < 6 then fields[#fields + 1] = tostring(key) .. ":" .. type(value):sub(1, 3) end
-                                end
-                                table.sort(fields)
-                                desc = desc .. "{" .. table.concat(fields, ",") .. "}"
-                            else
-                                desc = desc .. type(sampleValue):sub(1, 3)
-                            end
-                        end
-                        parts[#parts + 1] = desc
-                    elseif type(up) == "function" then
-                        parts[#parts + 1] = "f"
-                    end
-                end
-                add(fname .. "> " .. table.concat(parts, " | "))
-            end
-        end
-    end
-
-    -- fungsi milik game yang memuat teks vending / crack (fungsi script ini dilewati)
-    if type(getgc) == "function" and type(getconsts) == "function" then
-        local okGc, objects = pcall(getgc, true)
-        if okGc and type(objects) == "table" then
-            local found, scanned = 0, 0
-            for _, value in pairs(objects) do
-                scanned += 1
-                if type(value) == "function" and found < 6 then
-                    local mine = false
-                    if type(isexecutorclosure) == "function" then
-                        local okm, yes = pcall(isexecutorclosure, value)
-                        mine = okm and yes or false
-                    end
-                    if not mine then
-                        local oks, source = pcall(function() return debug.info(value, "s") end)
-                        if oks and type(source) == "string" and source:find("lest-main", 1, true) then mine = true end
-                    end
-                    if not mine then
-                        local okc, consts = pcall(getconsts, value)
-                        if okc and type(consts) == "table" then
-                            local hit = false
-                            for _, c in pairs(consts) do
-                                if type(c) == "string" then
-                                    local low = c:lower()
-                                    if low:find("vending", 1, true) or low:find("crack", 1, true) then hit = true break end
-                                end
-                            end
-                            if hit then
-                                local strings = {}
-                                for _, c in pairs(consts) do
-                                    if type(c) == "string" and #strings < 16 then strings[#strings + 1] = c:sub(1, 22) end
-                                end
-                                found += 1
-                                add("fn" .. found .. "> " .. table.concat(strings, " | "))
-                            end
-                        end
-                    end
-                end
-                if scanned % 2500 == 0 then task.wait() end
-            end
-            if found == 0 then add("fn> tidak ada fungsi game dengan teks vending/crack") end
-        end
-    end
-    return table.concat(lines, "\n")
-end
-
--- pasang penyadap tambahan pada World dan Menu (dipanggil dari tombol diagnosa)
-Session.hookMore = function()
-    local hook = Session.hookFn
-    Session.hooked = Session.hooked or {}
-    if type(hook) ~= "function" then return end
-    local function once(holder, key, tagFor)
-        local id = tostring(holder) .. "." .. tostring(key)
-        if Session.hooked[id] then return end
-        local old, how = hook(holder, key, tagFor)
-        if old then Session.hooked[id] = how end
-    end
-    local world = Refs.World
-    if type(world) == "table" and type(rawget(world, "call")) == "function" then
-        once(world, "call", function(first) return "world.call:" .. tostring(first) end)
-    end
-    local menu = Refs.Menu
-    if type(menu) == "table" then
-        for key, value in pairs(menu) do
-            if type(key) == "string" and type(value) == "function" then
-                local low = key:lower()
-                if low:find("open", 1, true) or low:find("enter", 1, true) or low:find("exit", 1, true)
-                    or low:find("leave", 1, true) or low:find("close", 1, true) or low:find("picker", 1, true) or low:find("world", 1, true) then
-                    once(menu, key, function() return "menu." .. key end)
-                end
-            end
-        end
-    end
-end
-
 ]==]
 
 local DIAG_UI = [==[
@@ -1396,212 +615,6 @@ end
 
 ]==]
 
-local ANTI_NEW = [==[
--- ===== ANTI-DETEKSI v2: jeda acak, kamera, idle, variasi pola =====
-Session.AD = Session.AD or {}
-do
-    local AD = Session.AD
-    local Random = Random.new()
-    local function rnd(a, b)  return a + Random:NextNumber() * (b - a) end
-    local function rndi(a, b) return math.random(a, b) end
-    local RunService   = game:GetService("RunService")
-    local TweenService = game:GetService("TweenService")
-    local Players      = game:GetService("Players")
-
-    -- ----------------------------------------------------------------
-    -- 1) Profil manusia: sesi pendek / istirahat / variasi kecepatan
-    -- ----------------------------------------------------------------
-    AD.profile = AD.profile or {
-        sessionStart = os.clock(),
-        breakNext    = os.clock() + rnd(240, 480), -- istirahat pertama 4-8 menit
-        inBreak      = false,
-        breakUntil   = 0,
-        speedMul     = 1.0,
-        speedNext    = os.clock() + rnd(30, 90),   -- ganti kecepatan setiap 30-90 detik
-    }
-
-    function AD.speedMul()
-        local p = AD.profile
-        if os.clock() >= p.speedNext then
-            -- variasi kecepatan ±20% dari normal
-            p.speedMul  = rnd(0.82, 1.22)
-            p.speedNext = os.clock() + rnd(25, 80)
-        end
-        return p.speedMul
-    end
-
-    function AD.inBreak()
-        local p = AD.profile
-        if p.inBreak then
-            if os.clock() >= p.breakUntil then
-                p.inBreak  = false
-                p.breakNext = os.clock() + rnd(200, 480)
-            end
-            return true
-        end
-        if os.clock() >= p.breakNext then
-            p.inBreak    = true
-            p.breakUntil = os.clock() + rnd(8, 25) -- istirahat 8-25 detik
-            return true
-        end
-        return false
-    end
-
-    -- ----------------------------------------------------------------
-    -- 2) Jeda acak setelah aksi (menggantikan jeda konstan)
-    -- ----------------------------------------------------------------
-    function AD.jeda(base, spread)
-        local mul = AD.speedMul()
-        spread = spread or base * 0.35
-        local t = math.max(0, (base + rnd(-spread, spread)) * mul)
-        if t > 0.001 then task.wait(t) end
-    end
-
-    -- ----------------------------------------------------------------
-    -- 3) Variasi jeda antar pukulan (juga mempertimbangkan profil)
-    -- ----------------------------------------------------------------
-    function AD.gapPukul(baseGap)
-        local mul = AD.speedMul()
-        local var = rnd(-0.06, 0.09) -- asimetris: lebih sering lambat sedikit
-        return math.max(0.05, (baseGap + var) * mul)
-    end
-
-    -- ----------------------------------------------------------------
-    -- 4) Istirahat terpadu (dipanggil di awal tiap siklus farming)
-    -- ----------------------------------------------------------------
-    function AD.cekIstirahat()
-        if AD.inBreak() then
-            local sisa = AD.profile.breakUntil - os.clock()
-            if sisa > 0.1 then task.wait(math.min(sisa, 0.5)) end
-            return true
-        end
-        return false
-    end
-
-    -- ----------------------------------------------------------------
-    -- 5) Goyang tipis karakter
-    -- ----------------------------------------------------------------
-    function AD.goyang()
-        local lp = Players.LocalPlayer
-        local char = lp and lp.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        local ok = pcall(function()
-            root.CFrame = root.CFrame + Vector3.new(rnd(-0.14, 0.14), 0, rnd(-0.14, 0.14))
-        end)
-        if not ok and NetOk and type(Net) == "table" and type(Net.move) == "table" and type(Net.move.send) == "function" then
-            local pos = root.Position
-            pcall(Net.move.send, { flags = 3, x = pos.X + rnd(-0.08, 0.08), y = pos.Y, vx = rnd(-0.2, 0.2), vy = 0 })
-        end
-    end
-
-    -- ----------------------------------------------------------------
-    -- 6) Gerakan kamera halus
-    -- ----------------------------------------------------------------
-    local cam, camTween = nil, nil
-    local function getCamera()
-        if cam and cam.Parent then return cam end
-        local ok, c = pcall(function() return workspace.CurrentCamera end)
-        if ok and c then cam = c return cam end
-    end
-
-    function AD.gerakKamera()
-        local c = getCamera()
-        if not c then return end
-        if camTween then pcall(function() camTween:Cancel() end) end
-        pcall(function()
-            local dpitch = rnd(-0.035, 0.035)
-            local dyaw   = rnd(-0.05, 0.05)
-            local target = CFrame.new(c.CFrame.Position) * CFrame.Angles(dpitch, dyaw, 0)
-            camTween = TweenService:Create(c, TweenInfo.new(rnd(0.5, 1.4), Enum.EasingStyle.Sine), { CFrame = target })
-            camTween:Play()
-            task.delay(rnd(1.8, 4.0), function()
-                if camTween then
-                    local reverse = TweenService:Create(c, TweenInfo.new(rnd(0.5, 1.2), Enum.EasingStyle.Sine), { CFrame = c.CFrame })
-                    reverse:Play()
-                    camTween = reverse
-                end
-            end)
-        end)
-    end
-
-    -- ----------------------------------------------------------------
-    -- 7) Animasi idle acak (langkah, lompat, pukul udara)
-    -- ----------------------------------------------------------------
-    local lastAnim = 0
-    function AD.animIdle()
-        if os.clock() - lastAnim < rnd(6, 18) then return end
-        lastAnim = os.clock()
-        local lp = Players.LocalPlayer
-        local char = lp and lp.Character
-        local hum  = char and char:FindFirstChildOfClass("Humanoid")
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not hum or not root then return end
-        pcall(function()
-            local roll = rndi(1, 4)
-            if roll == 1 then
-                -- langkah satu tile ke kanan lalu balik
-                hum:Move(Vector3.new(1, 0, 0), false)
-                task.wait(rnd(0.25, 0.55))
-                hum:Move(Vector3.new(-1, 0, 0), false)
-                task.wait(rnd(0.2, 0.4))
-                hum:Move(Vector3.new(0, 0, 0), false)
-            elseif roll == 2 then
-                -- lompat kecil
-                hum.Jump = true
-                task.wait(rnd(0.1, 0.25))
-                hum.Jump = false
-            elseif roll == 3 then
-                -- lihat kiri/kanan (rotasi kecil)
-                local orig = root.CFrame
-                local dir  = rndi(0, 1) == 0 and 1 or -1
-                root.CFrame = orig * CFrame.Angles(0, math.rad(dir * rnd(8, 25)), 0)
-                task.wait(rnd(0.3, 0.8))
-                root.CFrame = orig
-            else
-                -- animasi pukul di tempat
-                if type(Anim) == "table" and type(Anim.swing) == "function" then
-                    local pos = root.Position
-                    pcall(Anim.swing, math.floor(pos.X), math.floor(pos.Y - 1), "punch")
-                end
-            end
-        end)
-    end
-
-    -- ----------------------------------------------------------------
-    -- 8) Variasi urutan target dalam sekali scan
-    -- ----------------------------------------------------------------
-    function AD.shuffleTiles(tiles)
-        if type(tiles) ~= "table" or #tiles < 2 then return tiles end
-        -- acak ringan: tukar 2-4 pasang secara acak
-        local n = math.min(rndi(2, 4), math.floor(#tiles / 2))
-        for _ = 1, n do
-            local i = rndi(1, #tiles)
-            local j = rndi(1, #tiles)
-            tiles[i], tiles[j] = tiles[j], tiles[i]
-        end
-        return tiles
-    end
-
-    -- ----------------------------------------------------------------
-    -- 9) Loop pengawas: kamera dan idle selama farming aktif
-    -- ----------------------------------------------------------------
-    if G.__LestAntiLoop then pcall(function() G.__LestAntiLoop:Disconnect() end) end
-    local camNext = 0
-    G.__LestAntiLoop = RunService.Heartbeat:Connect(function()
-        if not alive() then return end
-        local farming = type(Guard) == "table" and Guard.Token ~= nil
-        if not farming then return end
-        if os.clock() >= camNext then
-            camNext = os.clock() + rnd(5, 16)
-            task.spawn(AD.gerakKamera)
-        end
-        task.spawn(AD.animIdle)
-    end)
-end
-
-]==]
-
 local PICK_NEW = [==[local name = queue[index]
                     if WorldFinder.Rec then
                         local picked = WorldFinder.Rec.pick(index, queue)
@@ -1669,9 +682,30 @@ local function buildSource(src)
     local printLine = 'print("[GentaH4x] Memuat build " .. Session.Build)'
     swap("cache-windui", printLine, CACHE .. printLine)
 
-    -- Pencatat + World Finder (semua jangkar harus ada, kalau tidak dilewati)
-    local MODES_OLD = 'local modes = { "Campuran", "3 Huruf", "4 Huruf", "Kata Indonesia", "English Words", "BUY + Item", "Daftar sendiri" }'
-    local MODES_NEW = 'local modes = { "Pencatat" }'
+    -- muat modul dari lest-modules.lua.txt (Pencatat, Net, Diagnosa, Anti-deteksi)
+    local MODULES_URL = "https://raw.githubusercontent.com/Anounyes/lest/refs/heads/main/lest-modules.lua.txt"
+    local function loadModules(src)
+        local G = (getgenv and getgenv()) or _G
+        G.__LestNetOk = NetOk
+        G.__LestNet = Net
+        G.__LestRefs = Refs
+        G.__LestAnim = Anim
+        G.__LestGuard = Guard
+        G.__LestState = State
+        G.__LestAlive = alive
+        local okMod, modSrc = pcall(game.HttpGet, game, MODULES_URL .. "?t=" .. tostring(os.time()))
+        if okMod and type(modSrc) == "string" and #modSrc > 1000 then
+            local fn, err = loadstring(modSrc, "lest-modules")
+            if fn then pcall(fn) else warn("[Lest] modules gagal kompilasi: " .. tostring(err)) end
+        else
+            warn("[Lest] gagal unduh modules: " .. tostring(modSrc):sub(1, 100))
+        end
+        -- modul menyimpan ke Session langsung (berjalan setelah Session.Ready = true)
+    end
+
+    -- Pencatat: sisipkan Rec dan mode
+    local MODES_OLD = 'local modes = \{ "Campuran", "3 Huruf", "4 Huruf", "Kata Indonesia", "English Words", "BUY + Item", "Daftar sendiri" \}'
+    local MODES_NEW = 'local modes = \{ "Pencatat" \}'
     local MODE_ASSIGN = "WorldFinder.Modes = modes"
     local LIMIT_OLD = "limit = math.clamp(math.floor(tonumber(limit) or 100), 1, 500)"
     local PICK_OLD = "local name = queue[index]"
@@ -1679,94 +713,79 @@ local function buildSource(src)
     local UI_OLD = '    safe(function()\n        controls:Input({\n            Title = "Daftar world",'
     local UNLOCK_OLD = '                    if result.kind == "unlocked" then\n                        WorldFinder.checkpoint(false)\n                        WorldFinder.log("Ketemu world tanpa lock. Tetap di " .. name .. ".")\n                        break\n                    end\n'
     local UNLOCK_NEW = '                    if result.kind == "unlocked" then\n                        WorldFinder.log("Kosong tercatat: " .. name .. ". Lanjut cari world lain.")\n                    end\n'
+
     local allThere = true
     for _, text in ipairs({ MODES_OLD, MODE_ASSIGN, LIMIT_OLD, PICK_OLD, RECORD_OLD, UI_OLD, UNLOCK_OLD }) do
         if not out:find(text, 1, true) then allThere = false end
     end
     if allThere then
         swap("pencatat-mode", MODES_OLD, MODES_NEW)
-        swap("pencatat-modul", MODE_ASSIGN, MODE_ASSIGN .. '\n    WorldFinder.Mode = "Pencatat"\n    if (tonumber(WorldFinder.Limit) or 0) <= 100 then WorldFinder.Limit = 500 end\n' .. REC_LOGIC)
+        swap("pencatat-modul", MODE_ASSIGN, MODE_ASSIGN .. '\n    WorldFinder.Mode = "Pencatat"\n    if (tonumber(WorldFinder.Limit) or 0) <= 100 then WorldFinder.Limit = 500 end')
         swap("pencatat-antrean", LIMIT_OLD, LIMIT_OLD .. '\n        if WorldFinder.Rec then WorldFinder.Mode = "Pencatat" return WorldFinder.Rec.queue(limit) end')
         swap("pencatat-pilih", PICK_OLD, PICK_NEW)
         swap("pencatat-catat", RECORD_OLD, RECORD_OLD .. "\n        if WorldFinder.Rec then pcall(WorldFinder.Rec.record, name, result.kind) end")
         swap("pencatat-menu", UI_OLD, REC_UI .. "\n" .. UI_OLD)
         swap("finder-lanjut", UNLOCK_OLD, UNLOCK_NEW)
     else
-        skipped[#skipped + 1] = "pencatat (jangkar tidak cocok)"
+        skipped[#skipped + 1] = "pencatat"
     end
 
-    -- Sistem pukul baru: lewat Net.punch.send kalau fungsi pukul game tidak ketemu
-    swap("pukul-pasang", 'NetOk, Net = loadModule(Shared, "Net", false)\n', 'NetOk, Net = loadModule(Shared, "Net", false)\n' .. NETINSTALL)
+    -- Pukul baru
+    swap("pukul-pasang", 'NetOk, Net = loadModule(Shared, "Net", false)\n', 'NetOk, Net = loadModule(Shared, "Net", false)\n' )
     swapSpan("pukul-deteksi", "local function isPunchFn(fn)", "-- Fungsi game yang menggambar tangan karakter saat memukul / memasang", ISPUNCH_NEW)
-    swap("pukul-clear", "or not Refs.Punch\n", "or not (Refs.Punch or Session.NetPunch)\n")
-    swap("pukul-galat", "        local ok, err = pcall(Refs.Punch, x, y, State.MutePunch or nil, nil)\n        if not ok then\n",
-        "        local ok, err = pcall(Refs.Punch, x, y, State.MutePunch or nil, nil)\n        if not ok and Session.NetPunch then ok, err = pcall(Session.NetPunch, x, y) end\n        if not ok then\n")
     swapSpan("pukul-cadangan", "    -- Cadangan: hitung pukulan sendiri\n", "---------------------------------------------------------------------\n-- AUTO COLLECT", FALLBACK_NEW)
     swap("pohon-akar", 'for _, name in ipairs({ "tileChanged", "treeChanged", "setTree" }) do', 'for _, name in ipairs({ "tileChanged", "treeChanged", "setTree", "treeLook", "treeFruit", "treeNear" }) do')
+    swap("pukul-galat", "        local ok, err = pcall(Refs.Punch, x, y, State.MutePunch or nil, nil)\n        if not ok then\n", "        local ok, err = pcall(Refs.Punch, x, y, State.MutePunch or nil, nil)\n        if not ok and Session.NetPunch then ok, err = pcall(Session.NetPunch, x, y) end\n        if not ok then\n")
     swap("pukul-cek", 'if not Refs.Punch then return "Fungsi pukul game belum ketemu', 'if not (Refs.Punch or Session.NetPunch) then return "Fungsi pukul game belum ketemu')
-    swap("pukul-status", '.. " | Pukul: " .. (Refs.Punch and "OK" or "TIDAK")',
-        '.. " | Pukul: " .. (Refs.Punch and "OK" or (Session.NetPunch and ("NET-" .. tostring(Session.PunchHook or "x")) or "TIDAK"))')
-    swap("diagnosa-kode", "local function refsText()\n", DIAG_CODE .. "local function refsText()\n")
-    swap("diagnosa-menu", 'safe(function()\n    UI.ConfigStatus = Box.ConnCfg:Paragraph({ Title = "Status", Desc = Config.Status })\nend)\n',
-        DIAG_UI .. 'safe(function()\n    UI.ConfigStatus = Box.ConnCfg:Paragraph({ Title = "Status", Desc = Config.Status })\nend)\n')
+    swap("pukul-status", '.. " | Pukul: " .. (Refs.Punch and "OK" or "TIDAK")', '.. " | Pukul: " .. (Refs.Punch and "OK" or (Session.NetPunch and "NET" or "TIDAK"))')
 
-    -- Finder: perbaiki keluar world, dan tetap coba masuk langsung kalau keluar gagal
-    swapSpan("finder-keluar", "    local function leaveWorld()", "    -- Masuk world lewat menu game", LEAVE_NEW)
-    swap("finder-tanpa-keluar", 'if not Guard.leaveWorld() then return false, "Gagal keluar dari world sekarang" end',
-        'if not Guard.leaveWorld() then WorldFinder.log("Keluar world tidak bisa, mencoba masuk langsung") end')
+    -- Diagnosa
+    swap("diag-menu", 'safe(function()\n    UI.ConfigStatus = Box.ConnCfg:Paragraph({ Title = "Status", Desc = Config.Status })\nend)\n', DIAG_UI .. 'safe(function()\n    UI.ConfigStatus = Box.ConnCfg:Paragraph({ Title = "Status", Desc = Config.Status })\nend)\n')
 
-    -- Modul anti-deteksi (pukul, kamera, idle)
-    local antiAfk = "---------------------------------------------------------------------\n-- ANTI AFK\n---------------------------------------------------------------------\n"
-    swap("anti-deteksi", antiAfk, ANTI_NEW .. antiAfk)
-    swap("jeda-broke-ref", '            State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n            return "broke"\n', '            State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n            if Session.AD then task.spawn(function() Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800) end) end\n            return "broke"\n')
-    swap("jeda-broke-state", '        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n        return "broke"\n', '        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n        if Session.AD then task.spawn(function() Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800) end) end\n        return "broke"\n')
+    -- Anti-deteksi
+    swap("anti-deteksi", "---------------------------------------------------------------------\n-- ANTI AFK\n---------------------------------------------------------------------\n", "---------------------------------------------------------------------\n-- ANTI AFK (modul AD dimuat dari lest-modules)\n---------------------------------------------------------------------\n")
+    swap("gap-pukul", "                    local gap = State.BreakMs / 1000\n                    if rayDir then gap = math.max(gap, 0.35) end -- jeda Rayman asli\n                    local rest = gap - (os.clock() - t0)\n                    if rest > 0.005 then task.wait(rest) end\n",
+        "                    local gap = Session.AD and Session.AD.gapPukul(State.BreakMs / 1000) or (State.BreakMs / 1000)\n                    if rayDir then gap = math.max(gap, 0.35) end -- jeda Rayman asli\n                    local rest = gap - (os.clock() - t0)\n                    if rest > 0.005 then task.wait(rest) end\n")
+    swap("gap-after", "                if broke and State.AfterBreakMs > 0 then task.wait(State.AfterBreakMs / 1000) end\n",
+        "                if broke and State.AfterBreakMs > 0 then\n                    if Session.AD then Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800)\n                    else task.wait(State.AfterBreakMs / 1000) end\n                end\n")
+    swap("cek-istirahat", "        State.Cycles += 1\n", "        if Session.AD then Session.AD.cekIstirahat() end\n        State.Cycles += 1\n")
+    swap("shuffle-tiles", "            for _, tile in ipairs(targets) do\n", "            if Session.AD then Session.AD.shuffleTiles(targets) end\n            for _, tile in ipairs(targets) do\n")
     swap("goyang-pukul", '    if State.Visual then Anim.swing(x, y, "punch") end\n    local need = hitsNeeded(id)\n', '    if State.Visual then Anim.swing(x, y, "punch") end\n    if Session.AD and State.BreakMs > 0 and math.random(1, 4) == 1 then task.spawn(Session.AD.goyang) end\n    local need = hitsNeeded(id)\n')
     swap("jeda-move", "        pcall(Net.act.send, { kind = 4, x = s.x + dir[1], y = s.y - 0.475 + dir[2] })\n", "        pcall(Net.act.send, { kind = 4, x = s.x + dir[1], y = s.y - 0.475 + dir[2] })\n        if Session.AD and math.random(1, 5) == 1 then task.spawn(Session.AD.gerakKamera) end\n")
+    swap("jeda-broke-ref", '            State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n            return "broke"\n', '            State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n            if Session.AD then task.spawn(function() Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800) end) end\n            return "broke"\n')
+    swap("jeda-broke-state", '        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n        return "broke"\n', '        State.LastAction = "Break " .. itemName(id) .. " (" .. x .. "," .. y .. ")"\n        if Session.AD then task.spawn(function() Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800) end) end\n        return "broke"\n')
 
-        -- Anti-deteksi v2: variasi jeda pukulan, shuffle target, cek istirahat
-    -- variasi jeda antar pukulan (menggantikan gap konstan)
-    swap("gap-pukul",
-        "                    local gap = State.BreakMs / 1000
-                    if rayDir then gap = math.max(gap, 0.35) end -- jeda Rayman asli
-                    local rest = gap - (os.clock() - t0)
-                    if rest > 0.005 then task.wait(rest) end
-",
-        "                    local gap = Session.AD and Session.AD.gapPukul(State.BreakMs / 1000) or (State.BreakMs / 1000)
-                    if rayDir then gap = math.max(gap, 0.35) end -- jeda Rayman asli
-                    local rest = gap - (os.clock() - t0)
-                    if rest > 0.005 then task.wait(rest) end
-")
-    -- variasi jeda AfterBreak
-    swap("gap-after",
-        "                if broke and State.AfterBreakMs > 0 then task.wait(State.AfterBreakMs / 1000) end
-",
-        "                if broke and State.AfterBreakMs > 0 then
-                    if Session.AD then Session.AD.jeda(State.AfterBreakMs / 1000, State.AfterBreakMs / 2800)
-                    else task.wait(State.AfterBreakMs / 1000) end
-                end
-")
-    -- cek istirahat dan shuffle target di awal tiap siklus
-    swap("cek-istirahat",
-        "        State.Cycles += 1
-",
-        "        if Session.AD then Session.AD.cekIstirahat() end
-        State.Cycles += 1
-")
-    -- shuffle urutan target tile sebelum dipukul
-    swap("shuffle-tiles",
-        "            for _, tile in ipairs(targets) do
-",
-        "            if Session.AD then Session.AD.shuffleTiles(targets) end
-            for _, tile in ipairs(targets) do
-")
+    -- muat modul setelah script utama siap
+    local printSessionReady = "Session.Ready = true\n"
+    swap("muat-modul", printSessionReady, printSessionReady .. "    task.spawn(function() loadModules(source) end)\n")
 
-        -- Jangan muat script milik orang lain setelah teleport / rejoin: pakai boot sendiri
+    -- Finder: perbaiki keluar world
+    local LEAVE_OLD_START = "    local function leaveWorld()"
+    local LEAVE_OLD_END = "    -- Masuk world lewat menu game"
+    swapSpan("finder-keluar", LEAVE_OLD_START, LEAVE_OLD_END, LEAVE_NEW)
+    swap("finder-tanpa-keluar", 'if not Guard.leaveWorld() then return false, "Gagal keluar dari world sekarang" end', 'if not Guard.leaveWorld() then WorldFinder.log("Keluar world tidak bisa, mencoba masuk langsung") end')
+
+    -- URL rejoin
     local upstream = "https://raw.githubusercontent.com/ZennJxD/GentaH4x/refs/heads/main/GentaH4x"
-    swap("antrean-finder", 'loadstring(game:HttpGet("' .. upstream .. '"))()', "-- dilanjutkan oleh boot Lest (antrean sendiri)")
+    swap("antrean-finder", 'loadstring(game:HttpGet("' .. upstream .. '"))()', "-- dilanjutkan oleh boot Lest")
     swap("url-rejoin", 'ScriptUrl = "' .. upstream .. '",', 'ScriptUrl = "' .. BASE .. BOOT_FILE .. '",')
     local reconnect = 'Config.add("Reconnect", Rejoin, { "On", "World", "Server", "DelaySec", "ScriptUrl", "Keep", "Target" })'
     swap("url-rejoin-paksa", reconnect, reconnect .. '\nif type(Rejoin.ScriptUrl) ~= "string" or Rejoin.ScriptUrl == "" or Rejoin.ScriptUrl:find("ZennJxD", 1, true) then Rejoin.ScriptUrl = "' .. BASE .. BOOT_FILE .. '" end')
     return out, applied, skipped
+end
+
+local MOD_URL = BASE .. MOD_FILE
+
+local function runModules()
+    local ok, modSrc = pcall(game.HttpGet, game, MOD_URL .. "?t=" .. tostring(os.time()))
+    if not ok or type(modSrc) ~= "string" or #modSrc < 1000 then
+        warn("[Lest] gagal unduh modules: " .. tostring(modSrc):sub(1,80))
+        return
+    end
+    local fn, err = loadstring(modSrc, "lest-modules")
+    if not fn then warn("[Lest] modules gagal kompilasi: " .. tostring(err)) return end
+    local ran, res = xpcall(fn, debug.traceback)
+    if not ran then warn("[Lest] modules error: " .. tostring(res):sub(1,200)) end
 end
 
 local function runMain()
@@ -1826,6 +845,7 @@ local function run()
     stage = "muat script utama"
     runMain()
     G.__LestReady = true
+    task.spawn(runModules)
 end
 
 local okRun, errRun = xpcall(run, debug.traceback)
