@@ -1,7 +1,7 @@
--- LestHub boot v11 (modul diunduh terpisah)
+-- LestHub boot v11 (fix queue Pencatat + hapus paksa LiteMode)
 local OWNER, REPO, BRANCH = "Anounyes", "lest", "main"
 local MAIN_FILE, BOOT_FILE, MOD_FILE = "gentah4x.lua.txt", "lest-test.lua.txt", "lest-modules.lua.txt"
-local LITE = true
+local LITE = false -- dimatikan: ikuti pengaturan user di menu
 local LOGO_TEXT, LOGO_COLOR = "L", "FF5FA8"
 local THEME = "sein" -- "sein" (cincin hijau) atau "pink" (cincin pink-ungu)
 
@@ -674,10 +674,7 @@ local function buildSource(src)
     end
 
     swap("jeda", "if visited % 1000 == 0 then task.wait() end", "if visited % 250 == 0 then task.wait() end")
-    if LITE then
-        local lite = "if (Config.Data.Version == nil or Config.Data.Version == 1) and State.AfterBreakMs == 300 then"
-        swap("ringan", lite, "pcall(function() State.LiteMode = true; State.Visual = false; State.MutePunch = true end)\n" .. lite)
-    end
+    -- LiteMode tidak dipaksa: ikuti pengaturan user di menu (LITE dimatikan)
     swap("status-judul", "WindUI = downloadWindUI()()", UIBLOCK)
     local printLine = 'print("[GentaH4x] Memuat build " .. Session.Build)'
     swap("cache-windui", printLine, CACHE .. printLine)
@@ -722,6 +719,9 @@ local function buildSource(src)
         swap("pencatat-mode", MODES_OLD, MODES_NEW)
         swap("pencatat-modul", MODE_ASSIGN, MODE_ASSIGN .. '\n    WorldFinder.Mode = "Pencatat"\n    if (tonumber(WorldFinder.Limit) or 0) <= 100 then WorldFinder.Limit = 500 end')
         swap("pencatat-antrean", LIMIT_OLD, LIMIT_OLD .. '\n        if WorldFinder.Rec then WorldFinder.Mode = "Pencatat" return WorldFinder.Rec.queue(limit) end')
+        swap("pencatat-candidates",
+            "            queue = WorldFinder.candidates(WorldFinder.Mode, WorldFinder.Limit, WorldFinder.Custom)\n",
+            "            if WorldFinder.Mode == \"Pencatat\" and WorldFinder.Rec then\n                queue = WorldFinder.Rec.queue(WorldFinder.Limit)\n            else\n                queue = WorldFinder.candidates(WorldFinder.Mode, WorldFinder.Limit, WorldFinder.Custom)\n            end\n")
         swap("pencatat-pilih", PICK_OLD, PICK_NEW)
         swap("pencatat-catat", RECORD_OLD, RECORD_OLD .. "\n        if WorldFinder.Rec then pcall(WorldFinder.Rec.record, name, result.kind) end")
         swap("pencatat-menu", UI_OLD, REC_UI .. "\n" .. UI_OLD)
