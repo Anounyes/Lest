@@ -1,4 +1,4 @@
--- LestHub boot v11 (fix queue Pencatat + hapus paksa LiteMode)
+-- LestHub boot v12 (fix animasi + fix Pencatat siap)
 local OWNER, REPO, BRANCH = "Anounyes", "lest", "main"
 local MAIN_FILE, BOOT_FILE, MOD_FILE = "gentah4x.lua.txt", "lest-test.lua.txt", "lest-modules.lua.txt"
 local LITE = false -- dimatikan: ikuti pengaturan user di menu
@@ -726,6 +726,10 @@ local function buildSource(src)
         swap("pencatat-catat", RECORD_OLD, RECORD_OLD .. "\n        if WorldFinder.Rec then pcall(WorldFinder.Rec.record, name, result.kind) end")
         swap("pencatat-menu", UI_OLD, REC_UI .. "\n" .. UI_OLD)
         swap("finder-lanjut", UNLOCK_OLD, UNLOCK_NEW)
+    swap("arm-fn", 'function Anim.isArmFn(fn)\n    if not getconsts then return false end\n    local ok, consts = pcall(getconsts, fn)\n    if not ok or type(consts) ~= "table" then return false end\n    local a, b, c = false, false, false\n    for _, k in pairs(consts) do\n        if k == "forearm" then a = true\n        elseif k == "heldReach" then b = true\n        elseif k == "punchReach" then c = true end\n    end\n    return a and b and c\nend\n',
+        'function Anim.isArmFn(fn)\n    if not getconsts then return false end\n    local ok, consts = pcall(getconsts, fn)\n    if not ok or type(consts) ~= "table" then return false end\n    local score = 0\n    local keys = { forearm=3, heldReach=3, punchReach=3, punchActs=2, noPunchSfx=2, hand=1, worn=1, facing=2, swoosh=1 }\n    for _, k in pairs(consts) do\n        if type(k) == "string" then score += (keys[k] or 0) end\n    end\n    return score >= 6\nend\n')
+    swap("wf-rec-wait", 'if not Session.Ready or not Refs.World or not Guard.enterWorld then notify("World Finder", "Hubungkan ke game dulu", 4) return end\n',
+        'if not Session.Ready or not Refs.World or not Guard.enterWorld then notify("World Finder", "Hubungkan ke game dulu", 4) return end\n        if WorldFinder.Mode == "Pencatat" and not WorldFinder.Rec then\n            notify("World Finder", "Modul Pencatat masih dimuat, tunggu 5 detik lalu coba lagi", 5)\n            task.spawn(function()\n                local t0 = os.clock()\n                while not WorldFinder.Rec and os.clock() - t0 < 30 do task.wait(1) end\n                if WorldFinder.Rec then notify("World Finder", "Pencatat siap, silakan mulai", 3) end\n            end)\n            return\n        end\n')
     else
         skipped[#skipped + 1] = "pencatat"
     end
@@ -785,7 +789,10 @@ local function runModules()
     local fn, err = loadstring(modSrc, "lest-modules")
     if not fn then warn("[Lest] modules gagal kompilasi: " .. tostring(err)) return end
     local ran, res = xpcall(fn, debug.traceback)
-    if not ran then warn("[Lest] modules error: " .. tostring(res):sub(1,200)) end
+    if not ran then warn("[Lest] modules error: " .. tostring(res):sub(1,200))     -- setelah modul dimuat, sambungkan ke WorldFinder
+    local S = (getgenv and getgenv() or _G).__GentaH4xOpus or {}
+    if S.Rec and type(WorldFinder) == "table" then WorldFinder.Rec = S.Rec end
+end
 end
 
 local function runMain()
