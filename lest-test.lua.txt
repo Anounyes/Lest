@@ -1,4 +1,4 @@
--- LestHub boot v12 (fix animasi + fix Pencatat siap)
+-- LestHub boot v13 (kategori inline + animasi bind)
 local OWNER, REPO, BRANCH = "Anounyes", "lest", "main"
 local MAIN_FILE, BOOT_FILE, MOD_FILE = "gentah4x.lua.txt", "lest-test.lua.txt", "lest-modules.lua.txt"
 local LITE = false -- dimatikan: ikuti pengaturan user di menu
@@ -725,11 +725,63 @@ local function buildSource(src)
         swap("pencatat-pilih", PICK_OLD, PICK_NEW)
         swap("pencatat-catat", RECORD_OLD, RECORD_OLD .. "\n        if WorldFinder.Rec then pcall(WorldFinder.Rec.record, name, result.kind) end")
         swap("pencatat-menu", UI_OLD, REC_UI .. "\n" .. UI_OLD)
+        -- dropdown kategori Pencatat langsung di tab Finder (tidak dari modules)
+        local AFTER_MODES = '    safe(function()\n        controls:Input({\n            Title = "Daftar world",'
+        local CAT_UI = [[
+    safe(function()
+        controls:Dropdown({
+            Title = "Panjang nama (Pencatat)",
+            Values = { "3 karakter", "4 karakter" },
+            Value = (WorldFinder.Rec and WorldFinder.Rec.getLen() == 4) and "4 karakter" or "3 karakter",
+            Callback = function(value)
+                if type(value) == "table" then value = value[1] end
+                if WorldFinder.Rec then WorldFinder.Rec.setLen(value == "4 karakter" and 4 or 3) end
+            end,
+        })
+    end)
+    safe(function()
+        controls:Dropdown({
+            Title = "Kategori (Pencatat)",
+            Values = { "Huruf", "Angka", "Huruf dan Angka", "Huruf Vokal", "Angka Read" },
+            Value = (WorldFinder.Rec and WorldFinder.Rec.catLabel()) or "Huruf",
+            Callback = function(value)
+                if type(value) == "table" then value = value[1] end
+                if WorldFinder.Rec then WorldFinder.Rec.setCatByLabel(value) end
+            end,
+        })
+    end)
+    safe(function()
+        UI.RecStatus = controls:Paragraph({ Title = "Statistik Pencatat", Desc = "-" })
+        task.spawn(function()
+            while alive() do
+                task.wait(2)
+                if WorldFinder.Rec and UI.RecStatus then
+                    pcall(function() UI.RecStatus:SetDesc(WorldFinder.Rec.statsText()) end)
+                end
+            end
+        end)
+    end)
+    safe(function()
+        controls:Button({
+            Title = "Salin daftar kosong",
+            Desc = "Salin nama world kosong yang sudah tercatat",
+            Callback = function()
+                if not WorldFinder.Rec then notify("Pencatat", "Modul belum siap", 3) return end
+                local list = WorldFinder.Rec.emptyList()
+                if list == "" then notify("Pencatat", "Belum ada world kosong", 3) return end
+                if type(setclipboard) == "function" then
+                    pcall(setclipboard, list)
+                    notify("Pencatat", "Daftar kosong disalin", 3)
+                end
+            end,
+        })
+    end)
+]]
+        swap("pencatat-catui", AFTER_MODES, CAT_UI .. AFTER_MODES)
         swap("finder-lanjut", UNLOCK_OLD, UNLOCK_NEW)
     swap("arm-fn", 'function Anim.isArmFn(fn)\n    if not getconsts then return false end\n    local ok, consts = pcall(getconsts, fn)\n    if not ok or type(consts) ~= "table" then return false end\n    local a, b, c = false, false, false\n    for _, k in pairs(consts) do\n        if k == "forearm" then a = true\n        elseif k == "heldReach" then b = true\n        elseif k == "punchReach" then c = true end\n    end\n    return a and b and c\nend\n',
-        'function Anim.isArmFn(fn)\n    if not getconsts then return false end\n    local ok, consts = pcall(getconsts, fn)\n    if not ok or type(consts) ~= "table" then return false end\n    local score = 0\n    local keys = { forearm=3, heldReach=3, punchReach=3, punchActs=2, noPunchSfx=2, hand=1, worn=1, facing=2, swoosh=1 }\n    for _, k in pairs(consts) do\n        if type(k) == "string" then score += (keys[k] or 0) end\n    end\n    return score >= 6\nend\n')
-    swap("wf-rec-wait", 'if not Session.Ready or not Refs.World or not Guard.enterWorld then notify("World Finder", "Hubungkan ke game dulu", 4) return end\n',
-        'if not Session.Ready or not Refs.World or not Guard.enterWorld then notify("World Finder", "Hubungkan ke game dulu", 4) return end\n        if WorldFinder.Mode == "Pencatat" and not WorldFinder.Rec then\n            notify("World Finder", "Modul Pencatat masih dimuat, tunggu 5 detik lalu coba lagi", 5)\n            task.spawn(function()\n                local t0 = os.clock()\n                while not WorldFinder.Rec and os.clock() - t0 < 30 do task.wait(1) end\n                if WorldFinder.Rec then notify("World Finder", "Pencatat siap, silakan mulai", 3) end\n            end)\n            return\n        end\n')
+        'function Anim.isArmFn(fn)\n    if not getconsts then return false end\n    local ok, consts = pcall(getconsts, fn)\n    if not ok or type(consts) ~= "table" then return false end\n    local score = 0\n    local keys = { forearm=3, heldReach=3, punchReach=3, punchActs=2, noPunchSfx=2, hand=1, worn=1, facing=2, swoosh=1 }\n    for _, k in pairs(consts) do\n        if type(k) == "string" then score += (keys[k] or 0) end\n    end\n    if score < 4 then\n        local gu = (debug and debug.getupvalue) or getupvalue\n        if type(gu) == "function" then\n            for i = 1, 20 do\n                local ok2, v = pcall(gu, fn, i)\n                if not ok2 then break end\n                if type(v) == "table" and (rawget(v, "t") ~= nil or rawget(v, "facing") ~= nil) then\n                    score += 4 break\n                end\n            end\n        end\n    end\n    return score >= 4\nend\n')
+    -- wf-rec-wait: dihapus; Rec disiapkan sebelum Finder mulai via pencatat-candidates
     else
         skipped[#skipped + 1] = "pencatat"
     end
